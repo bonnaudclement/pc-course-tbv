@@ -46,7 +46,7 @@ const PERM = {
   direction: 'dash carte pointage coureurs suivi postes decisions securite classements config dq hd validate abandon edit import export msg incident start users poi',
   pc:        'dash carte pointage coureurs suivi postes decisions securite classements abandon edit import export msg incident start poi',
   securite:  'dash carte coureurs suivi postes decisions securite classements abandon msg incident export',
-  ravito:    'pointage coureurs securite abandon msg incident'
+  ravito:    'pointage abandon msg incident'
 };
 for (const k in PERM) PERM[k] = new Set(PERM[k].split(' '));
 
@@ -138,7 +138,7 @@ async function flush() {
         }
         if (code === 'invalid_argument' || code === 'quota_exceeded' || code === 'revoked') {
           rejected.push({...o, code}); LS.set('rejected', rejected.slice(-50));
-          outbox.shift(); toast('Écriture refusée par la base ('+code+'). Voir Configuration › Sauvegarde.');
+          outbox.shift(); toast('Écriture refusée par la base ('+code+'). Voir Préparation › Exports & sauvegarde.');
           continue;
         }
         syncErr = code || 'réseau';
@@ -926,10 +926,21 @@ V.pointage = {
         <div class="pad3">${[1,2,3,4,5,6,7,8,9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}<button type="button" data-k="del" aria-label="Effacer">⌫</button><button type="button" data-k="0">0</button><button type="submit" class="ok" style="background:var(--ok);color:#fff">✓</button></div>
         <button class="ghost" id="pScan" type="button" style="width:100%;margin-top:10px" hidden>📷 Scanner les dossards</button>
         <button class="bad" id="pSos" type="button" style="width:100%;margin-top:10px">⚠ Coureur en difficulté</button>
+        <button class="ghost" id="pAb" type="button" style="width:100%;margin-top:10px" hidden>🏳 Enregistrer un abandon</button>
         <details style="margin-top:10px"><summary>Saisie différée (liste papier, appel radio)</summary><label class="chk"><input type="checkbox" id="pDef"> Utiliser cette heure</label><input id="pTs" type="time" step="1"></details></form>
         </div>
-      <div class="card"><div id="pSt"></div><div class="tabs" style="margin-top:10px"><button type="button" class="on" data-pt="last">Derniers pointages</button><button type="button" data-pt="exp">Coureurs attendus</button></div><div id="pL" class="scroll"></div></div></div>`;
+      <div class="card"><div id="pSt"></div><div class="tabs" style="margin-top:10px"><button type="button" class="on" data-pt="last">Derniers pointages</button><button type="button" data-pt="exp">Coureurs attendus</button></div><div id="pL" class="scroll"></div></div></div>
+      <div class="card" id="pMsgC" hidden style="margin-top:14px"><h2>Messages du PC course</h2><div id="pMsgL"></div>
+        <form id="pMsgF" class="row" style="margin-top:10px;gap:8px"><input id="pMsgT" placeholder="Message au PC course…" maxlength="300" style="flex:1"><button type="submit">Envoyer</button></form>
+        <label class="chk sm" style="margin-top:6px"><input type="checkbox" id="pMsgU"> Urgent</label></div>`;
     this.tab = 'last';
+    if (can('abandon') && !can('decisions')) { $('#pAb').hidden = false; $('#pAb').onclick = () => abandonForm(); }
+    if (can('msg') && !can('securite')) {
+      $('#pMsgC').hidden = false;
+      $('#pMsgF').onsubmit = e => { e.preventDefault(); const t = $('#pMsgT').value.trim(); if (!t) return;
+        write('set', 'messages/' + uid(), {to: 'pc', urgent: $('#pMsgU').checked, text: t, ts: Date.now(), by: me.id, byLabel: label(), role: role()});
+        $('#pMsgT').value = ''; $('#pMsgU').checked = false; toast('Message envoyé au PC'); };
+    }
     const inp = $('#pBib');
     if (canScan()) { $('#pScan').hidden = false; $('#pScan').onclick = () => { if (!$('#pPo').value) return toast('Choisissez d\'abord le poste'); startScan(b => { $('#pBib').value = b; this.submit(); const fb = $('#pFb')?.textContent || ''; const st = document.getElementById('scS'); if (st) st.textContent = fb.split('\n').slice(0, 2).join(' · '); }); }; }
     $('#pSos').hidden = !can('incident'); $('#pSos').onclick = () => incidentForm({sos: true});
@@ -966,6 +977,10 @@ V.pointage = {
   },
   update() {
     const sel = $('#pPo'); if (!sel) return;
+    if ($('#pMsgC') && !$('#pMsgC').hidden) {
+      const ms = C.messages.filter(m => m.by === me.id || m.to === 'tous' || m.to === role() || (m.urgent && m.to !== 'pc' && m.to !== 'direction')).slice(0, 6);
+      $('#pMsgL').h = ms.length ? ms.map(m => `<div class="alert ${m.urgent ? 'p1' : 'ack'}" style="margin-bottom:6px"><div><b>${m.by === me.id ? 'Vous → PC' : esc(m.byLabel || 'PC')}</b> <span class="sm muted">${hm(m.ts)}</span>${m.urgent ? ' <b class="bad">URGENT</b>' : ''}<div>${esc(m.text)}</div></div></div>`).join('') : '<p class="sm muted">Aucun message pour le moment.</p>';
+    }
     const lock = myPoste();
     const list = [...C.postes.values()];
     const cur = lock || sel.value || LS.get('poste', '') || list[0]?.key || '';
@@ -1437,7 +1452,7 @@ V.suivi = {
 };
 
 // ---------- Coureurs
-V.coureurs = {
+V.liste = {
   mount(el) {
     this.n = 150;
     el.innerHTML = `<div class="row sb"><h1>Coureurs</h1><div class="row">${can('edit') ? '<button class="ghost sm" id="cAdd" type="button">+ Ajouter</button>' : ''}${can('export') ? '<button class="ghost sm" data-ex="csv" type="button">CSV</button><button class="ghost sm" data-ex="xlsx" type="button">Excel</button><button class="ghost sm" data-ex="print" type="button">Imprimer</button>' : ''}</div></div>
@@ -1496,6 +1511,23 @@ V.postes = {
 };
 
 // ---------- Décisions
+// ---------- onglet unique « Coureurs » : en course & alertes / liste / abandons & décisions
+V.coureurs = {
+  sub: 'suivi',
+  tabs() { return [['suivi', 'En course & alertes', 'suivi'], ['liste', 'Liste des coureurs', 'coureurs'], ['decisions', 'Abandons & décisions', 'decisions']].filter(t => can(t[2])); },
+  mount(el) {
+    const T = this.tabs(); if (!T.find(t => t[0] === this.sub)) this.sub = T[0]?.[0] || 'liste';
+    el.innerHTML = `<div class="tabs hubTabs" style="margin-bottom:6px">${T.map(([k, l]) => `<button type="button" data-hub="${k}"${k === this.sub ? ' class="on"' : ''}>${l}${k === 'suivi' ? ' <span class="n" id="hubN" hidden></span>' : ''}</button>`).join('')}</div><div id="hubB"></div>`;
+    el.querySelector('.hubTabs').addEventListener('click', e => { const b = e.target.closest('[data-hub]'); if (!b || b.dataset.hub === this.sub) return;
+      this.sub = b.dataset.hub; el.querySelectorAll('[data-hub]').forEach(x => x.classList.toggle('on', x === b)); this.inner(el); this.update(); });
+    this.inner(el);
+  },
+  inner(el) { const old = el.querySelector('#hubB'), fresh = old.cloneNode(false); old.replaceWith(fresh); V[this.sub].mount(fresh); },
+  update() {
+    const na = C.alerts.filter(a => !a.ack).length, n = $('#hubN'); if (n) { n.textContent = na || ''; n.hidden = !na; }
+    try { V[this.sub].update(); } catch (e) { console.error(e); }
+  }
+};
 V.decisions = {
   mount(el) {
     this.tab = 'abandon';
@@ -1633,13 +1665,82 @@ V.classements = {
 // ---------- Configuration
 V.config = {
   mount(el) {
-    el.innerHTML = `<h1>Configuration</h1><div class="tabs">${[['ev','Événement & épreuves'],['cp','Points de contrôle'],['imp','Import participants'],['sp','Sportips & pointages'],['exp','Exports & sauvegarde'],['us','Utilisateurs & droits'],['demo','Données, RGPD & démo']].filter(t => t[0] !== 'us' || can('users')).map(([k, l], i) => `<button type="button" data-ct="${k}"${i === 0 ? ' class="on"' : ''}>${l}</button>`).join('')}</div><div id="cfB"></div>`;
-    this.tab = 'ev';
+    el.innerHTML = `<h1>Préparation</h1><div class="tabs">${[['chk','Check-list jour J'],['ev','Événement & épreuves'],['cp','Points de contrôle'],['imp','Import participants'],['sp','Sportips & pointages'],['exp','Exports & sauvegarde'],['us','Utilisateurs & droits'],['demo','Données, RGPD & démo']].filter(t => (t[0] !== 'us' || can('users')) && (t[0] !== 'demo' || role() === 'admin')).map(([k, l], i) => `<button type="button" data-ct="${k}"${i === 0 ? ' class="on"' : ''}>${l}</button>`).join('')}</div><div id="cfB"></div>`;
+    this.tab = 'chk';
     el.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { this.tab = b.dataset.ct; el.querySelectorAll('[data-ct]').forEach(x => x.classList.toggle('on', x === b)); this.draw(); });
     this.draw();
   },
   draw() { const f = this['t_' + this.tab]; $('#cfB').innerHTML = ''; f.call(this, $('#cfB')); this.update(); },
   update() { const u = this['u_' + this.tab]; if (u) u.call(this); },
+
+  // ---------- check-list de la veille / du jour J
+  t_chk(el) {
+    el.innerHTML = `<div class="card"><div class="row sb"><h2>Check-list jour J</h2><button type="button" class="ghost sm" id="ckR">Actualiser</button></div>
+      <p class="sm muted">Les lignes vertes sont vérifiées automatiquement dans la base. Les cases à cocher sont à valider à la main par la direction.</p><div id="ckL"></div></div>
+      <div class="card"><h2>À cocher à la main</h2><div id="ckM"></div></div>`;
+    this.ck = this.ck || {};
+    $('#ckR').onclick = () => this.ckFetch();
+    $('#ckM').addEventListener('change', e => { const t = e.target.closest('[data-ck]'); if (!t) return;
+      if (!can('config')) { t.checked = !t.checked; return toast('Réservé à la direction'); }
+      write('update', 'cfg/checklist', {[t.dataset.ck]: t.checked ? {by: label(), at: Date.now()} : null}); audit('Check-list', (t.checked ? 'Coché : ' : 'Décoché : ') + t.dataset.ck); });
+    this.ckFetch();
+  },
+  async ckFetch() {
+    const ck = this.ck = {loading: true};
+    if (!(H && H.configured && db)) { ck.loading = false; ck.offline = true; this.update(); return; }
+    this.update();
+    const get = async c => { try { const q = await db.collection(c).get(); return q.docs.map(d => ({id: d.id, ...d.data()})); } catch { return null; } };
+    [ck.rcodes, ck.codes, ck.access] = await Promise.all([get('rcodes'), role() === 'admin' ? get('codes') : null, role() === 'admin' ? get('access') : null]);
+    ck.loading = false; ck.at = Date.now(); if (this.tab === 'chk') this.update();
+  },
+  u_chk() {
+    if (!$('#ckL')) return;
+    const ck = this.ck || {}, cfg = C.cfg || {}, L = [];
+    const row = (st, t, d, go) => L.push(`<div class="alert ${st === 'ok' ? 'ckok' : st === 'bad' ? 'p1' : 'p2'}" style="margin-bottom:6px"><span class="pr" style="min-width:2.2em;text-align:center">${st === 'ok' ? '✓' : st === 'bad' ? '✗' : '!'}</span><div style="flex:1"><b>${t}</b>${d ? `<div class="sm">${d}</div>` : ''}</div>${go ? `<div class="acts"><button type="button" class="ghost sm" data-go="${go}">Ouvrir</button></div>` : ''}</div>`);
+    // événement
+    row(cfg.date === '2027-03-14' ? 'ok' : 'warn', 'Date de l\'événement', cfg.date ? new Date(cfg.date + 'T12:00').toLocaleDateString('fr-FR') : 'non renseignée', 'ev');
+    row(cfg.pcPhone ? 'ok' : 'bad', 'Téléphone du PC course', cfg.pcPhone ? esc(cfg.pcPhone) + ' (feuilles papier, espace coureur)' : 'à renseigner : il sert aux boutons Appeler et SMS de l\'espace coureur', 'ev');
+    row(cfg.radio ? 'ok' : 'warn', 'Canal radio', cfg.radio ? esc(cfg.radio) : 'non renseigné (imprimé sur les feuilles papier)', 'ev');
+    // parcours
+    const races = C.races || [], cpsOk = races.filter(r => (C.cpl.get(r.id) || []).some(c => c.type === 'ravito'));
+    const bar = races.some(r => (C.cpl.get(r.id) || []).some(c => c.cutoff));
+    row(races.length >= 3 && cpsOk.length === races.length ? 'ok' : races.length ? 'warn' : 'bad', 'Parcours chargés', races.length ? `${races.length} épreuve(s) : ${races.map(r => esc(r.name) + ' (' + (C.cpl.get(r.id) || []).length + ' points)').join(', ')}` : 'aucune épreuve : Événement › « Charger le parcours officiel »', 'ev');
+    row(bar ? 'ok' : 'warn', 'Barrière horaire', bar ? races.flatMap(r => (C.cpl.get(r.id) || []).filter(c => c.cutoff).map(c => `${esc(r.name)} : ${esc(c.name)}`)).join(' · ') : 'aucune barrière définie', 'cp');
+    // inscrits
+    const list = C.list || [], byRace = races.map(r => `${esc(r.name)} ${list.filter(x => x.race === r.id).length}${r.max ? '/' + r.max : ''}`).join(' · ');
+    const demo = !!cfg.demo;
+    row(list.length && !demo ? 'ok' : 'bad', 'Inscrits importés', demo ? 'ce sont encore les <b>données de démonstration</b> : effacer puis importer l\'export Sportips' : list.length ? `${list.length} coureurs · ${byRace}` : 'aucun coureur : importer l\'export Sportips', 'imp');
+    const noRace = list.filter(x => !races.some(r => r.id === x.race)).length;
+    if (list.length) row(noRace ? 'bad' : 'ok', 'Épreuve de chaque coureur', noRace ? `${noRace} coureur(s) sans épreuve reconnue` : 'tous les coureurs ont une épreuve', 'imp');
+    const valid = list.filter(x => normBirth(x.birth)).length;
+    if (list.length) row(valid === list.length ? 'ok' : 'warn', 'Dates de naissance (connexion à l\'espace coureur)', valid === list.length ? 'toutes lisibles' : `${list.length - valid} coureur(s) sans date lisible ne pourront pas se connecter`, 'imp');
+    // codes coureurs
+    if (ck.offline) row('warn', 'Codes de l\'espace coureur', 'vérifiable sur la version en ligne uniquement');
+    else if (ck.loading) row('warn', 'Codes de l\'espace coureur', 'vérification…');
+    else if (ck.rcodes == null) row('bad', 'Codes de l\'espace coureur', 'lecture impossible : règles Firebase de l\'espace coureur publiées ?', 'imp');
+    else row(list.length && ck.rcodes.length >= valid && valid ? 'ok' : 'bad', 'Codes de l\'espace coureur', `${ck.rcodes.length} code(s) pour ${valid} coureur(s) avec date lisible${ck.rcodes.length < valid ? ' : relancer « Créer / mettre à jour les codes coureurs »' : ''}`, 'imp');
+    // postes : codes et appareils
+    const postes = [...C.postes.values()];
+    if (ck.codes) {
+      const miss = postes.filter(p => !ck.codes.some(c => c.poste === p.key));
+      row(miss.length ? 'bad' : 'ok', 'Codes des postes', miss.length ? 'sans code : ' + miss.map(p => esc(p.label)).join(', ') : `${postes.length} poste(s) ont un code`, 'us');
+      const byCode = new Map(ck.codes.map(c => [c.id, c])), dev = {};
+      for (const a of ck.access || []) { const c = byCode.get(a.code); if (c?.poste) (dev[c.poste] = dev[c.poste] || []).push(a.label || '?'); }
+      const none = postes.filter(p => !dev[p.key]);
+      row(none.length ? 'warn' : 'ok', 'Téléphones connectés par poste', postes.map(p => `${esc(p.label)} : ${dev[p.key]?.length || 0}`).join(' · ') + (none.length ? ' — faire connecter au moins un téléphone par poste et tester un pointage' : ''), 'us');
+    } else if (!ck.loading && !ck.offline) row('warn', 'Codes des postes', 'vérifiable avec le code administrateur (Utilisateurs & droits)');
+    // POI
+    const pois = [...view('pois').values()], sec = pois.filter(x => ['secours', 'acces'].includes(x.cat)).length;
+    row(sec ? 'ok' : 'warn', 'Points secours sur la carte', sec ? `${sec} point(s) secours / accès secours · ${pois.length} point(s) au total` : 'aucun point secours ni accès secours : ils servent aux estimations de l\'espace coureur');
+    // ce poste
+    row(soundOn ? 'ok' : 'warn', 'Son des alertes sur cet appareil', soundOn ? 'activé' : 'coupé : bouton 🔔 en haut');
+    $('#ckL').h = L.join('') + (ck.at ? `<p class="sm muted">Vérifié à ${hms(ck.at)}.</p>` : '');
+    const M = view('cfg').get('checklist') || {};
+    const MAN = [['blaze', 'Firebase en forfait Blaze, alerte budget 5 € créée'], ['regles', 'Règles Firebase à jour publiées'], ['repet', 'Répétition générale faite avec les téléphones des bénévoles'], ['papier', 'Feuilles papier de secours imprimées pour chaque poste'], ['lien', 'Lien de l\'espace coureur envoyé aux inscrits et affiché au retrait'], ['batteries', 'Batteries externes et chargeurs au PC et aux postes'], ['veille', 'Écran du PC réglé pour ne pas se mettre en veille'], ['sportips', 'Export final Sportips importé (samedi soir) et codes coureurs relancés']];
+    $('#ckM').h = MAN.map(([k, t]) => `<label class="chk" style="margin:6px 0"><input type="checkbox" data-ck="${k}"${M[k] ? ' checked' : ''}> ${esc(t)}${M[k] ? ` <span class="sm muted">— ${esc(M[k].by || '')}, ${new Date(M[k].at).toLocaleDateString('fr-FR')}</span>` : ''}</label>`).join('')
+      + `<p class="sm muted" style="margin-top:8px">${MAN.filter(([k]) => M[k]).length}/${MAN.length} fait(s)</p>`;
+    $('#ckL').onclick = e => { const b = e.target.closest('[data-go]'); if (!b) return; const t = document.querySelector(`[data-ct="${b.dataset.go}"]`); if (t) t.click(); };
+  },
 
   t_ev(el) {
     const cfg = C.cfg;
@@ -1806,14 +1907,14 @@ V.config = {
   async exp(k) {
     const st = C.date;
     if (k === 'json') { const o = {_exported: new Date().toISOString(), _event: C.cfg.name}; for (const c of COLS) o[c] = [...view(c)]; return saveFile(`sauvegarde_pc_course_${st}_${hm(Date.now()).replace(':', 'h')}.json`, JSON.stringify(o)); }
-    if (k === 'run') return V.coureurs.export.call({filter: () => C.list, rows: V.coureurs.rows, head: V.coureurs.head}, 'xlsx');
+    if (k === 'run') return V.liste.export.call({filter: () => C.list, rows: V.liste.rows, head: V.liste.head}, 'xlsx');
     if (k === 'pass') return exportRows('pointages', ['Date-heure','Dossard','Nom','Épreuve','Point','Poste','Saisi par','Source','Contrôles','Corrigé'], C.passages.map(p => { const r = R(p.bib); return [new Date(p.ts).toLocaleString('fr-FR'), p.bib, r ? r.nom + ' ' + r.prenom : '', raceName(r?.race), C.cpById.get(p.cp)?.name || '', p.poste, p.byLabel, p.src, p.flags.join(' '), p.edited ? 'oui' : '']; }), 'csv');
     if (k === 'dec') return exportRows('decisions', ['Heure','Type','Dossard','Épreuve','Point','Motif','Prise en charge','Récupéré','Sécurité','Responsable','Saisi par','Annulée'], C.decisions.map(d => [new Date(d.ts).toLocaleString('fr-FR'), d.type, d.bib, raceName(d.race), C.cpById.get(d.cp)?.name || '', d.motif || d.note, d.prise, d.recupere ? 'oui' : 'non', d.securite ? 'oui' : 'non', d.responsable, d.byLabel, d.cancelled ? 'oui' : '']), 'csv');
     if (k === 'inc') return exportRows('incidents', ['Heure','Type','Priorité','Dossard','Lieu','Description','État','Pris en charge','Signalé par','Suivi'], C.incidents.map(i => [new Date(i.ts).toLocaleString('fr-FR'), i.type, i.prio, i.bib, i.lieu, i.desc, i.state, i.assignee, i.byLabel, (i.updates || []).map(u => hm(u.ts) + ' ' + u.text).join(' | ')]), 'csv');
     if (k === 'all') {
       try {
         const X = await loadXLSX(), wb = X.utils.book_new(), add = (n, rows) => X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(rows), n);
-        add('Coureurs', [V.coureurs.head, ...V.coureurs.rows(C.list)]);
+        add('Coureurs', [V.liste.head, ...V.liste.rows(C.list)]);
         add('Pointages', [['Heure','Dossard','Point','Saisi par','Contrôles'], ...C.passages.map(p => [hms(p.ts), p.bib, C.cpById.get(p.cp)?.name || p.poste, p.byLabel, p.flags.join(' ')])]);
         add('Décisions', [['Heure','Type','Dossard','Motif','Récupéré','Sécurité','Par'], ...C.decisions.map(d => [hms(d.ts), d.type, d.bib, d.motif || d.note, d.recupere ? 'oui' : 'non', d.securite ? 'oui' : 'non', d.byLabel])]);
         add('Incidents', [['Heure','Type','Priorité','Dossard','Lieu','Description','État'], ...C.incidents.map(i => [hms(i.ts), i.type, i.prio, i.bib, i.lieu, i.desc, i.state])]);
@@ -2049,7 +2150,7 @@ async function makeDemo() {
 // =========================================================
 //  NAVIGATION & DÉMARRAGE
 // =========================================================
-const VIEWS = [['tableau','Tableau de bord','dash'],['pointage','Pointage','pointage'],['suivi','Suivi live','suivi'],['carte','Carte','carte'],['coureurs','Coureurs','coureurs'],['postes','Points de contrôle','postes'],['decisions','Abandons & décisions','decisions'],['securite','Sécurité & messages','securite'],['classements','Classements','classements'],['config','Configuration','config']];
+const VIEWS = [['tableau','Tableau de bord','dash'],['pointage','Pointage','pointage'],['coureurs','Coureurs','coureurs'],['carte','Carte','carte'],['securite','Sécurité & messages','securite'],['postes','Points de contrôle','postes'],['classements','Classements','classements'],['config','Préparation','config']];
 const ICONS = {
   tableau: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   pointage: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2h5M12 2v3"/>',
@@ -2074,18 +2175,20 @@ function route(force) {
   if (!r) { nav.innerHTML = ''; $('#mnav').h = ''; if (curName !== '_pending' || force) { curName = '_pending'; pendingScreen(main); } else pendingUpd(); return; }
   const allowed = VIEWS.filter(v => can(v[2]));
   let h = location.hash.slice(1);
+  if (['suivi', 'liste', 'decisions'].includes(h)) { if (V.coureurs.sub !== h || curName !== 'coureurs') force = true; V.coureurs.sub = h; h = 'coureurs'; history.replaceState(null, '', '#coureurs'); }
   if (!allowed.find(v => v[0] === h)) h = (r === 'ravito' ? 'pointage' : allowed[0]?.[0]);
   const na = C.alerts.filter(a => !a.ack).length, ni = C.incidents.filter(i => i.state !== 'resolu').length;
-  nav.innerHTML = allowed.map(([k, l]) => `<a href="#${k}" class="${k === h ? 'on' : ''}">${esc(l)}${k === 'suivi' && na ? `<span class="n">${na}</span>` : ''}${k === 'securite' && ni ? `<span class="n">${ni}</span>` : ''}</a>`).join('');
+  nav.innerHTML = allowed.map(([k, l]) => `<a href="#${k}" class="${k === h ? 'on' : ''}">${esc(l)}${k === 'coureurs' && na ? `<span class="n">${na}</span>` : ''}${k === 'securite' && ni ? `<span class="n">${ni}</span>` : ''}</a>`).join('');
   // barre mobile : 4 onglets principaux + « Plus »
-  const badge_ = k => (k === 'suivi' && na) ? na : (k === 'securite' && ni) ? ni : 0;
+  const badge_ = k => (k === 'coureurs' && na) ? na : (k === 'securite' && ni) ? ni : 0;
   const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k] || ''}</svg>`;
-  const SHORT = {carte:'Carte', tableau:'Accueil', pointage:'Pointage', suivi:'Suivi', coureurs:'Coureurs', postes:'Postes', decisions:'Décisions', securite:'Sécurité', classements:'Classements', config:'Réglages'};
-  const pref = ['tableau','pointage','suivi','securite','coureurs'];
+  const SHORT = {carte:'Carte', tableau:'Accueil', pointage:'Pointage', suivi:'Suivi', coureurs:'Coureurs', postes:'Postes', decisions:'Décisions', securite:'Sécurité', classements:'Classements', config:'Préparation'};
+  const pref = ['tableau','pointage','coureurs','securite','carte'];
   let main_ = pref.filter(k => allowed.some(v => v[0] === k));
   if (allowed.length > 5) { main_ = main_.slice(0, 4); } else { main_ = allowed.map(v => v[0]); }
   const more = allowed.map(v => v[0]).filter(k => !main_.includes(k));
   const mb = more.reduce((s, k) => s + badge_(k), 0);
+  const solo = allowed.length < 2; nav.hidden = solo; $('#mnav').hidden = solo; document.body.classList.toggle('solo', solo);   // bénévole : un seul écran, pas de menu
   $('#mnav').style.setProperty('--n', main_.length + (more.length ? 1 : 0));
   $('#mnav').h = main_.map(k => `<a href="#${k}" class="${k === h ? 'on' : ''}"${k === h ? ' aria-current="page"' : ''}>${ico(k)}<span>${SHORT[k]}</span>${badge_(k) ? `<span class="n">${badge_(k)}</span>` : ''}</a>`).join('')
     + (more.length ? `<button type="button" id="mMore" class="${more.includes(h) ? 'on' : ''}">${ico('plus')}<span>${more.includes(h) ? SHORT[h] : 'Plus'}</span>${mb ? `<span class="n">${mb}</span>` : ''}</button>` : '');
