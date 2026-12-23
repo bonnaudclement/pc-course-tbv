@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Espace coureur – Trail Bas Verdon</title>
+<meta name="theme-color" content="#174D3A">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="coureur.webmanifest">
+<link rel="icon" href="coureur-192.png" type="image/png">
+<link rel="apple-touch-icon" href="coureur-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TBV Coureur">
+<link rel="stylesheet" href="leaflet.css">
+<style>
+:root{color-scheme:light;--bg:#F7F5EF;--panel:#fff;--ink:#12261d;--muted:#56665e;--line:#ddd5c3;--forest:#174D3A;--brand:#127880;--bad:#c62828;--badbg:#fde4e2;--ok:#23874a;--okbg:#e3f4e8;--warn:#c46a00;--warnbg:#fff0dc}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;-webkit-text-size-adjust:100%}
+[hidden]{display:none!important}
+header{background:var(--forest);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:12px}
+header img{height:34px;background:#fff;border-radius:8px;padding:3px 6px}
+header .t{flex:1;min-width:0}header b{display:block;font-size:17px}header small{opacity:.85;font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{background:transparent;color:#fff;border:1px solid #ffffff66;border-radius:8px;padding:6px 10px;font-size:13px}
+main{max-width:560px;margin:0 auto;padding:14px 14px calc(env(safe-area-inset-bottom) + 30px)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+h1{font-size:22px;margin:4px 0 8px}h2{font-size:18px;margin:0 0 8px}
+p{margin:6px 0}.muted{color:var(--muted)}.sm{font-size:14px}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input,select,textarea{width:100%;font:inherit;font-size:18px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+.pre{display:flex;align-items:stretch}.pre span{display:flex;align-items:center;padding:0 12px;background:#efe9dc;border:1px solid var(--line);border-right:0;border-radius:12px 0 0 12px;font-weight:700}.pre input{border-radius:0 12px 12px 0}
+button{font:inherit;cursor:pointer}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px;border-radius:14px;border:0;font-weight:700;font-size:17px;background:var(--brand);color:#fff;text-decoration:none;margin-top:10px;min-height:52px}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}.btn.red{background:var(--bad)}.btn.dark{background:var(--forest)}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.err{color:var(--bad);font-weight:600;min-height:1.4em}
+#sos{position:relative;display:block;width:min(78vw,270px);aspect-ratio:1;margin:8px auto 6px;border-radius:50%;border:0;background:radial-gradient(circle at 35% 30%,#ef5350,#b71c1c 70%);color:#fff;box-shadow:0 10px 30px #c6282866,inset 0 -8px 0 #0002;font-weight:800;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#sos .big{font-size:64px;letter-spacing:2px;display:block}#sos .lbl{font-size:15px;font-weight:600;opacity:.95}
+#sos svg{position:absolute;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);transform:rotate(-90deg);pointer-events:none}
+#sos circle{fill:none;stroke:#ffcdd2;stroke-width:8;stroke-linecap:round;stroke-dasharray:0 1000;opacity:0}#sos.press circle{opacity:1}
+#sos.press{transform:scale(.97)}
+.center{text-align:center}
+.status{border-left:6px solid var(--bad);background:var(--badbg)}
+.status.ok{border-left-color:var(--ok);background:var(--okbg)}.status.warn{border-left-color:var(--warn);background:var(--warnbg)}
+.steps{list-style:none;padding:0;margin:8px 0 0}.steps li{padding:5px 0 5px 30px;position:relative}.steps li:before{content:"○";position:absolute;left:4px;color:var(--muted)}.steps li.done:before{content:"✓";color:var(--ok);font-weight:800}.steps li.now{font-weight:700}
+.eta{font-size:22px;font-weight:800;margin:6px 0}
+.kinds{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.kinds button{padding:14px 8px;border-radius:12px;border:1px solid var(--line);background:#fff;font-weight:600;font-size:15px}.kinds button.on{border:2px solid var(--bad);background:var(--badbg)}
+#map{height:340px;border-radius:12px;border:1px solid var(--line);margin-top:10px;z-index:1}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.kpi div{background:#f3efe5;border-radius:12px;padding:10px}.kpi b{display:block;font-size:20px}.kpi span{font-size:13px;color:var(--muted)}
+.me-dot{width:18px;height:18px;border-radius:50%;background:#2563c9;border:3px solid #fff;box-shadow:0 0 0 2px #2563c9,0 2px 6px #0006}
+.cpIco span,.poiIco span{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;color:#fff;font-size:14px;border:2px solid #fff;box-shadow:0 2px 6px #0006}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 20px);transform:translateX(-50%);background:#12261d;color:#fff;padding:10px 16px;border-radius:12px;z-index:9999;max-width:90vw;font-weight:600}
+.privacy{font-size:13px;color:var(--muted);margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <img src="logo-tbv.png" alt="Trail Bas Verdon">
+  <div class="t"><b>Espace coureur</b><small id="who">Trail Bas Verdon · 14 mars 2027</small></div>
+  <button id="outBtn" type="button" hidden>Quitter</button>
+</header>
+<main id="main"><div class="card center"><p class="muted">Chargement…</p></div></main>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="leaflet.js"></script>
+<script src="tracks.js"></script>
+<script src="coureur.js"></script>
+<script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body>
+</html>

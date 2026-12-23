@@ -300,7 +300,7 @@ function compute() {
   const add = (key, p, title, detail, bib, extra = {}) => alerts.push({key, p, title, detail, bib, ack: acks.get(key) || null, ...extra});
   const nm = bib => { const r = runners.get(bib); return r ? `${bib} ${(r.nom||'').toUpperCase()} ${r.prenom||''}`.trim() : `Dossard ${bib}`; };
   for (const i of incidents) if (i.state !== 'resolu')
-    add('inc:'+i.id, ['urgente','haute'].includes(i.prio) ? 1 : 2, i.type + (i.bib ? ' — '+nm(i.bib) : ''), [i.lieu, i.desc].filter(Boolean).join(' · '), i.bib || null, {inc:i.id, ts:i.ts, ist:i.state});
+    add('inc:'+i.id, !i.cancelled && ['urgente','haute'].includes(i.prio) ? 1 : 2, i.type + (i.bib ? ' — '+nm(i.bib) : ''), [i.lieu, i.desc].filter(Boolean).join(' · '), i.bib || null, {inc:i.id, ts:i.ts, ist:i.state});
   for (const r of list) {
     if (r.barrier) add('bar:'+r.bib+':'+r.barrier.id, 1, 'Barrière horaire dépassée — '+nm(r.bib), `Non pointé à ${r.barrier.name} (limite ${hm(r.barrier.cutTs)}). Vérifier, puis valider la mise hors course si confirmé.`, r.bib, {hd:r.barrier.id});
     else if (r.late) add('late:'+r.bib+':'+r.next.id, r.late.sev, 'Pointage en retard — '+nm(r.bib), `Attendu à ${r.next.name} vers ${hm(r.eta)} (retard ${durS(r.late.by)}). Dernier pointage : ${r.lastCp ? r.lastCp.name : 'départ'} à ${hm(r.lastTs || r.start)}. Vérifier — jamais d'abandon automatique.`, r.bib, {lateBy:r.late.by});
@@ -671,13 +671,35 @@ function incidentSheet(id) {
       <p><b>Priorité :</b> ${esc(i.prio)} · <b>Signalé à</b> ${hms(i.ts)} par ${esc(i.byLabel || '?')} · <b>Pris en charge :</b> ${esc(i.assignee || '—')}</p>
       ${r ? `<p><b>Coureur :</b> <a href="#" data-rs="${esc(r.bib)}">${esc(r.bib)} ${fullName(r)}</a> — ${esc(raceName(r.race))} — dernier pointage ${esc(r.lastCp?.name || 'départ')} à ${hm(r.lastTs)}</p>` : ''}
       <p><b>Lieu :</b> ${esc(i.lieu || '—')}</p><p>${esc(i.desc)}</p>
+      ${i.src === 'coureur' ? `<div style="padding:10px 12px;margin:8px 0;border-radius:12px;background:var(--badbg);border-left:5px solid var(--bad)"><b>Alerte envoyée par le coureur (espace coureur)</b>${i.kind ? ' · motif : ' + esc(i.kind) : ''}${i.cancelled ? `<br><b>✔ Annulée par le coureur à ${hms(i.cancelAt || i.ts)} (« tout va bien »)</b> : vérifier puis clôturer.` : ''}
+        <br>${i.lat != null ? `📍 Position du ${hms(i.posAt || i.ts)} (±${esc(i.acc ?? '?')} m) : ${(+i.lat).toFixed(5)}, ${(+i.lon).toFixed(5)} · <a href="https://www.google.com/maps/dir/?api=1&destination=${+i.lat},${+i.lon}" target="_blank" rel="noopener">Itinéraire</a> · <a href="#carte" data-close>Voir sur la carte</a>` : 'Position GPS pas encore reçue.'}
+        <br>${i.eta ? `🚑 Délai annoncé au coureur : arrivée vers ${hm(i.eta)}` : 'Aucun délai annoncé au coureur pour l\'instant.'}${i.msgCoureur ? `<br>💬 Message affiché sur son téléphone : « ${esc(i.msgCoureur)} »` : ''}</div>` : ''}
       <h3>Suivi</h3><ul class="tl">${(i.updates || []).map(u => `<li><b>${hms(u.ts)}</b> — ${esc(u.byLabel || '')}${u.state ? ' · <i>' + esc({ouvert:'Ouvert', encours:'En cours', resolu:'Résolu'}[u.state]) + '</i>' : ''}<br>${esc(u.text)}</li>`).join('') || '<li class="miss muted">Aucune mise à jour</li>'}</ul>`;
   };
   openModal(`<div id="isDyn"></div><form id="fUp" class="form" style="margin-top:10px">
     <label class="full">Mise à jour<textarea id="upTx" placeholder="Secours arrivés, coureur évacué…"></textarea></label>
     <label>État<select id="upSt">${opts([['','Inchangé'],['encours','En cours'],['resolu','Résolu'],['ouvert','Rouvrir']])}</select></label>
     <label>Pris en charge par<input id="upAs" placeholder="Laisser vide = inchangé"></label>
-    <div class="full row"><button type="submit">Ajouter au suivi</button></div></form>`, draw);
+    <div class="full row"><button type="submit">Ajouter au suivi</button></div></form>
+    ${C.incidents.find(x => x.id === id)?.src === 'coureur' ? `<form id="fCo" class="form" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><h3 class="full" style="margin:0">Répondre au coureur (s'affiche sur son téléphone)</h3>
+      <label>Arrivée des secours dans<select id="coEta">${opts([['', '— inchangé —'], ...[5, 10, 15, 20, 30, 45, 60, 90].map(m => [String(m), m + ' min'])])}</select></label>
+      <label class="full">Message au coureur<input id="coMsg" maxlength="200" placeholder="Restez sur place, une équipe arrive par la piste"></label>
+      <div class="full row"><button type="submit">Envoyer au coureur</button></div></form>` : ''}`, draw);
+  $('#mbody').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeModal(); });
+  if ($('#fCo')) $('#fCo').onsubmit = e => {
+    e.preventDefault();
+    const i = C.incidents.find(x => x.id === id); if (!i) return;
+    const mn = +$('#coEta').value, msg = $('#coMsg').value.trim();
+    if (!mn && !msg) return toast('Choisissez un délai ou écrivez un message');
+    const ch = {}, tx = [];
+    if (mn) { ch.eta = Date.now() + mn * 60000; tx.push(`délai annoncé : arrivée vers ${hm(ch.eta)} (${mn} min)`); }
+    if (msg) { ch.msgCoureur = msg; tx.push(`message : « ${msg} »`); }
+    if (i.state === 'ouvert') ch.state = 'encours';
+    ch.updates = [...(i.updates || []), {ts: Date.now(), by: me.id, byLabel: label(), text: 'Au coureur — ' + tx.join(' · '), state: ch.state || null}];
+    write('update', 'incidents/' + id, ch);
+    audit('Réponse au coureur', `${i.bib || ''} ${tx.join(' · ')}`);
+    $('#coEta').value = ''; $('#coMsg').value = ''; toast('Envoyé au coureur');
+  };
   $('#fUp').onsubmit = e => {
     e.preventDefault();
     const i = C.incidents.find(x => x.id === id); if (!i) return;
@@ -1679,7 +1701,12 @@ V.config = {
 
   t_imp(el) {
     el.innerHTML = `<div class="card"><h2>Importer la liste des participants</h2><p>Fichier <b>Excel (.xlsx)</b> ou <b>CSV</b> (séparateur ; , ou tabulation), une ligne d'en-tête. Export Sportips ou tableur maison.</p>
-      <input type="file" id="imF" accept=".csv,.txt,.xlsx,.xls,.ods"><div id="imM" style="margin-top:12px"></div></div>`;
+      <input type="file" id="imF" accept=".csv,.txt,.xlsx,.xls,.ods"><div id="imM" style="margin-top:12px"></div></div>
+      ${H && H.configured && ['admin', 'direction'].includes(role()) ? `<div class="card"><h2>Espace coureur (alerte SOS)</h2>
+        <p>Les coureurs se connectent sur <b>leur téléphone</b> avec leur <b>dossard</b> et leur <b>date de naissance</b>. Ils peuvent déclencher une alerte (avec leur position GPS) et voir où ils sont sur le parcours. Leur alerte arrive ici comme un <b>incident urgent</b>, avec l'alarme sonore.</p>
+        <p class="sm muted">À refaire après chaque import des inscrits : crée un code par coureur (TBV-dossard-date de naissance) et supprime ceux des coureurs retirés.</p>
+        <div class="row"><button type="button" id="rcGo">Créer / mettre à jour les codes coureurs</button><button type="button" class="ghost" id="rcQr">Lien et QR code de l'espace coureur</button></div><div id="rcOut" style="margin-top:10px"></div></div>` : ''}`;
+    if ($('#rcGo')) { $('#rcGo').onclick = () => runnerCodes(); $('#rcQr').onclick = () => runnerLink(); }
     $('#imF').onchange = async () => {
       const f = $('#imF').files[0]; if (!f) return;
       try { this.rows = await readTable(f); } catch { toast('Lecture impossible (format ?)'); return; }
@@ -1826,7 +1853,7 @@ V.config = {
   t_demo(el) {
     el.innerHTML = `<div class="grid g2"><div class="card"><h2>Données de démonstration</h2><p>Crée les 3 épreuves (Trail des Œufs 10 km, Trail des Crêtes 20 km, Maratrail du Lac 40 km), leurs points de contrôle, 500 coureurs fictifs (125 / 175 / 200, plafond de l'événement) et une course <b>en cours à l'heure actuelle</b> : passages, retards, barrière dépassée, abandons, un coureur non récupéré, une disqualification, un doublon, un dossard inconnu, des incidents et messages.</p>
       <p class="sm muted">Distances, D+, ravitos et barrières de démo sont à remplacer par les vraies valeurs (traces GPX, règlement). Environ 1 800 écritures : 2 à 4 minutes, gardez la page ouverte.</p><button class="warn" id="dmGo" type="button">Générer la démo maintenant</button></div>
-      <div class="card"><h2>Après la course : anonymiser</h2><p>Conserve les résultats (noms, catégories, temps, classements, statuts) et supprime le reste : téléphones d'urgence, dates de naissance, incidents, motifs et notes d'abandon, messages, journal, alertes vues. À faire au plus tard 3 mois après l'épreuve (registre RGPD), après avoir exporté ce qui doit être gardé.</p><button class="bad" id="dmAno" type="button">Anonymiser les données de course</button></div>
+      <div class="card"><h2>Après la course : anonymiser</h2><p>Conserve les résultats (noms, catégories, temps, classements, statuts) et supprime le reste : téléphones d'urgence, dates de naissance, codes de l'espace coureur, incidents, motifs et notes d'abandon, messages, journal, alertes vues. À faire au plus tard 3 mois après l'épreuve (registre RGPD), après avoir exporté ce qui doit être gardé.</p><button class="bad" id="dmAno" type="button">Anonymiser les données de course</button></div>
       <div class="card"><h2>Remise à zéro</h2><p>Efface coureurs, pointages, décisions, incidents, messages, journal et alertes. Les épreuves, points de contrôle et utilisateurs sont conservés.</p><button class="bad" id="dmClr" type="button">Effacer les données de course</button>
       <p style="margin-top:12px">Ou tout effacer (y compris épreuves et points) :</p><button class="bad" id="dmAll" type="button">Tout effacer</button></div></div>`;
     $('#dmAno').onclick = async () => { if (await confirmDlg('Anonymiser ? Téléphones, dates de naissance, incidents, motifs d\'abandon, messages et journal seront définitivement supprimés. Les résultats sont conservés.', 'ANONYMISER')) anonymize(); };
@@ -1835,19 +1862,64 @@ V.config = {
     $('#dmAll').onclick = async () => { if (await confirmDlg('Tout effacer, configuration comprise ?', 'TOUT EFFACER')) { await wipe(['cfg','races','cps','runners','passages','incidents','messages','decisions','audit','acks']); toast('Base vidée'); } };
   }
 };
+// ---------- espace coureur : codes de connexion (dossard + date de naissance)
+function normBirth(v) {
+  if (v == null) return null; let s = String(v).trim(); if (!s) return null;
+  const p2 = n => String(n).padStart(2, '0');
+  if (/^\d{5}(\.\d+)?$/.test(s)) { const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5); return p2(d.getUTCDate()) + p2(d.getUTCMonth() + 1) + d.getUTCFullYear(); }
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/); if (m) return p2(+m[3]) + p2(+m[2]) + m[1];
+  m = s.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{2,4})$/);
+  if (!m && /^\d{8}$/.test(s)) m = [s, s.slice(0, 2), s.slice(2, 4), s.slice(4)];
+  if (!m) return null;
+  let [, d, mo, y] = m; y = +y; if (y < 100) y += y > (new Date().getFullYear() % 100) ? 1900 : 2000;
+  if (+d < 1 || +d > 31 || +mo < 1 || +mo > 12 || y < 1900) return null;
+  return p2(+d) + p2(+mo) + y;
+}
+async function runnerCodes() {
+  if (!(H && H.configured && db)) return toast('Disponible sur la version en ligne uniquement');
+  const out = $('#rcOut'); out.innerHTML = '<p class="sm">Préparation…</p>';
+  const want = new Map(), bad = [];
+  for (const r of view('runners').values()) {
+    if (!r.bib) continue; const b = normBirth(r.birth);
+    if (!b) { bad.push(r); continue; }
+    want.set('TBV-' + String(r.bib).replace(/^0+/, '') + '-' + b, {bib: String(r.bib), race: r.race || '', prenom: (r.prenom || '').slice(0, 40)});
+  }
+  let have; try { have = await db.collection('rcodes').get(); } catch { out.innerHTML = '<p class="bad">Lecture des codes impossible : vérifiez que les règles Firebase de l\'espace coureur sont publiées.</p>'; return; }
+  const cur = new Map(); have.docs.forEach(d => cur.set(d.id, d.data()));
+  const ops = [];
+  for (const [k, v] of want) { const c = cur.get(k); if (!c || c.bib !== v.bib || c.race !== v.race || c.prenom !== v.prenom) ops.push({op: 'set', path: 'rcodes/' + k, data: v}); }
+  for (const k of cur.keys()) if (!want.has(k)) ops.push({op: 'delete', path: 'rcodes/' + k});
+  const res = await bulk(ops, 'Codes coureurs');
+  audit('Codes coureurs', `${want.size} codes, ${ops.length} écriture(s), ${bad.length} sans date de naissance`);
+  out.innerHTML = `<p><b>${want.size}</b> coureur(s) peuvent se connecter${ops.length ? ` · ${ops.length} mise(s) à jour` : ' · déjà à jour'}${res?.fail ? ` · <span class="bad">${res.fail} échec(s)</span>` : ''}.</p>`
+    + (bad.length ? `<p class="warn"><b>${bad.length}</b> coureur(s) sans date de naissance lisible ne pourront pas se connecter : ${bad.slice(0, 15).map(r => esc(r.bib)).join(', ')}${bad.length > 15 ? '…' : ''}. Corrigez leur fiche (jj/mm/aaaa) puis relancez.</p>` : '');
+}
+async function runnerLink() {
+  const url = new URL('coureur.html', location.href.split('#')[0]).href;
+  if (!window.qrcode) await new Promise(res => { const sc = document.createElement('script'); sc.src = 'qrcode.js'; sc.onload = res; sc.onerror = res; document.head.appendChild(sc); });
+  let svg = ''; try { const q = window.qrcode(0, 'M'); q.addData(url); q.make(); svg = q.createSvgTag({cellSize: 5, margin: 2, scalable: true}); } catch {}
+  $('#rcOut').innerHTML = `<div class="row" style="align-items:center;gap:16px"><div style="width:160px;background:#fff;padding:6px;border-radius:8px">${svg}</div><div><p><b>Adresse à donner aux coureurs :</b><br><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p><p class="sm muted">À mettre dans le mail de confirmation, sur l'affiche du retrait des dossards et au briefing. Conseil : l'ajouter à l'écran d'accueil du téléphone la veille.</p><button type="button" class="ghost sm" id="rcCp">Copier l'adresse</button></div></div>`;
+  $('#rcCp').onclick = () => navigator.clipboard?.writeText(url).then(() => toast('Adresse copiée'), () => toast(url));
+}
+async function wipeRunnerAccess() {   // RGPD : les codes contiennent la date de naissance
+  if (!(H && H.configured && db)) return;
+  for (const c of ['rcodes', 'raccess']) { const q = await db.collection(c).get().catch(() => null); if (q && q.size) await bulk(q.docs.map(d => ({op: 'delete', path: c + '/' + d.id})), 'Suppression ' + c); }
+}
 async function anonymize() {
   const ops = [];
   for (const [id, r] of S.col.runners) if (r.tel || r.birth) ops.push({op: 'update', path: 'runners/' + id, data: {tel: null, birth: null}});
   for (const [id, d] of S.col.decisions) ops.push({op: 'update', path: 'decisions/' + id, data: {motif: d.type === 'dq' ? 'Disqualification' : d.type === 'hd' ? 'Hors délai' : d.type === 'abandon' ? 'Abandon' : '', note: '', prise: '', lieu: '', responsable: '', cancelWhy: ''}});
   await bulk(ops, 'Anonymisation');
   await wipe(['incidents', 'messages', 'audit', 'acks']);
-  write('set', 'audit/' + uid(), {ts: Date.now(), by: me.id, byLabel: label(), role: role(), action: 'Données anonymisées (RGPD)', detail: 'Résultats conservés'});
+  await wipeRunnerAccess();
+  write('set', 'audit/' + uid(), {ts: Date.now(), by: me.id, byLabel: label(), role: role(), action: 'Données anonymisées (RGPD)', detail: 'Résultats conservés, codes de l\'espace coureur supprimés'});
   toast('Données de course anonymisées', 5000);
 }
 async function wipe(cols) {
   const ops = []; for (const c of cols) for (const id of S.col[c].keys()) ops.push({op: 'delete', path: c + '/' + id});
   outbox = outbox.filter(o => !cols.includes(o.path.split('/')[0])); LS.set('outbox', outbox);
   await bulk(ops, 'Suppression');
+  if (cols.includes('runners')) await wipeRunnerAccess();
   if (mode === 'db') for (const c of cols) if (c === 'audit' || c === 'messages') { const s = await db.collection(c).get().catch(() => null); if (s) await bulk(s.docs.map(d => ({op: 'delete', path: c + '/' + d.id})), 'Suppression'); }
   write('set', 'audit/' + uid(), {ts: Date.now(), by: me.id, byLabel: label(), role: role(), action: 'Remise à zéro', detail: cols.join(', ')});
 }

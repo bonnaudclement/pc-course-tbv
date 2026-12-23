@@ -1,0 +1,133 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signed() { return request.auth != null; }
+    function accPath() { return /databases/$(db)/documents/access/$(request.auth.uid); }
+    function acc() { return get(accPath()).data; }
+    function member() {
+      return signed() && exists(accPath())
+        && exists(/databases/$(db)/documents/codes/$(acc().code));
+    }
+    function myRole() { return get(/databases/$(db)/documents/codes/$(acc().code)).data.role; }
+    function isAdmin() { return member() && myRole() == 'admin'; }
+    // direction de course + administrateur
+    function boss() { return member() && myRole() in ['admin', 'direction']; }
+
+    // espace coureur : session anonyme reliée à un code « TBV-dossard-date de naissance »
+    function rPath() { return /databases/$(db)/documents/raccess/$(request.auth.uid); }
+    function runner() {
+      return signed() && exists(rPath())
+        && exists(/databases/$(db)/documents/rcodes/$(get(rPath()).data.rcode));
+    }
+    function rBib() { return get(rPath()).data.bib; }
+
+    // premier démarrage : création unique du code administrateur
+    match /meta/setup {
+      allow get: if signed();
+      allow create: if signed() && !exists(/databases/$(db)/documents/meta/setup);
+    }
+    // codes d'accès : lisibles seulement si on connaît le code ; liste réservée à l'admin
+    match /codes/{code} {
+      allow get: if signed();
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        || (signed() && !exists(/databases/$(db)/documents/meta/setup)
+            && existsAfter(/databases/$(db)/documents/meta/setup)
+            && request.resource.data.role == 'admin');
+      allow update, delete: if isAdmin();
+    }
+    // appareils connectés : chacun écrit le sien avec un code valide
+    match /access/{uid} {
+      allow get: if signed() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if signed() && request.auth.uid == uid
+        && exists(/databases/$(db)/documents/codes/$(request.resource.data.code));
+      allow delete: if signed() && (request.auth.uid == uid || isAdmin());
+    }
+
+    // réglages, épreuves, points de contrôle, validation des classements : direction et admin
+    match /cfg/{id}   {
+      allow read: if member();
+      allow get: if runner() && id == 'event';     // numéro du PC course
+      allow write: if boss();
+    }
+    match /races/{id} {
+      allow read: if member() || runner();
+      allow write: if boss();
+      // le PC course peut donner le départ (heure réelle) sans toucher au reste
+      allow update: if member() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['startActual']);
+    }
+    match /cps/{id}   { allow read: if member() || runner(); allow write: if boss(); }
+
+    // codes coureurs : vérifiables un par un (on doit connaître dossard + date), listés par la direction
+    match /rcodes/{code} {
+      allow get: if signed();
+      allow list, write: if boss();
+    }
+    match /raccess/{uid} {
+      allow get: if signed() && (request.auth.uid == uid || boss());
+      allow list: if boss();
+      allow create, update: if signed() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['rcode', 'bib', 'at'])
+        && exists(/databases/$(db)/documents/rcodes/$(request.resource.data.rcode))
+        && request.resource.data.bib == get(/databases/$(db)/documents/rcodes/$(request.resource.data.rcode)).data.bib;
+      allow delete: if signed() && (request.auth.uid == uid || boss());
+    }
+
+    // alerte SOS d'un coureur : crée un incident urgent, ne voit et ne modifie que le sien
+    match /incidents/{id} {
+      allow create: if runner()
+        && request.resource.data.src == 'coureur' && request.resource.data.ruid == request.auth.uid
+        && request.resource.data.bib == rBib() && request.resource.data.prio == 'urgente'
+        && request.resource.data.state == 'ouvert' && request.resource.data.cancelled == false;
+      allow read: if runner() && (resource == null || resource.data.ruid == request.auth.uid);
+      allow update: if runner() && resource.data.ruid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['lat', 'lon', 'acc', 'posAt', 'lieu', 'kind', 'type', 'cancelled', 'cancelAt']);
+    }
+
+    // décisions : disqualification et hors délai réservés à la direction
+    match /decisions/{id} {
+      allow read: if member();
+      allow create: if member() && (!(request.resource.data.type in ['dq', 'hd']) || boss());
+      allow update: if member() && (!(resource.data.type in ['dq', 'hd']) || boss());
+      allow delete: if boss();
+    }
+
+    // coureurs : seul la direction peut passer un statut en DQ / hors délai
+    match /runners/{id} {
+      allow read: if member();
+      allow create, update: if member() && (
+        boss()
+        || !(request.resource.data.get('state', null) in ['dq', 'hd'])
+        || (resource != null && resource.data.get('state', null) == request.resource.data.get('state', null)));
+      allow delete: if boss();
+    }
+
+    // positions GPS des équipes terrain : chacun ne publie que la sienne
+    match /team/{uid} {
+      allow read: if member();
+      allow create, update: if member() && request.auth.uid == uid;
+      allow delete: if signed() && (request.auth.uid == uid || boss());
+    }
+
+    // points d'intérêt de la carte : lus par tous, gérés par la direction et le PC course
+    match /pois/{id} {
+      allow read: if member();
+      // le coureur ne voit que les points utiles (secours, eau, WC, ravitos, PC)
+      allow read: if runner() && resource.data.cat in ['secours', 'acces', 'eau', 'wc', 'ravito', 'pc'];
+      allow write: if member() && myRole() in ['admin', 'direction', 'pc'];
+    }
+    match /traces/{id} {
+      allow read: if member();
+      allow write: if member() && myRole() in ['admin', 'direction', 'pc'];
+    }
+
+    // pointages, incidents, messages, journal, alertes vues : tous les profils connectés
+    match /{col}/{id} {
+      allow read, create, update: if member()
+        && col in ['passages', 'incidents', 'messages', 'audit', 'acks'];
+      allow delete: if boss() && col in ['passages', 'incidents', 'messages', 'audit', 'acks'];
+    }
+  }
+}
