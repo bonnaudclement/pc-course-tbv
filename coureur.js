@@ -137,7 +137,10 @@
     S.un.push(fs.collection('cps').where('race', '==', rid).onSnapshot(q => { S.cps = q.docs.map(d => ({id: d.id, ...d.data()})).sort((a, b) => (a.km || 0) - (b.km || 0)); drawRace(); drawWhere(); }, () => {}));
     S.un.push(fs.collection('pois').where('cat', 'in', ['secours', 'acces', 'eau', 'wc', 'ravito', 'pc']).onSnapshot(q => { S.pois = q.docs.map(d => ({id: d.id, ...d.data()})); drawWhere(); }, () => {}));
   }
-  function hhmmPlus(start, min) { const [h, m] = String(start || '0:0').split(':').map(Number); const t = h * 60 + m + (+min || 0); return pad(Math.floor(t / 60) % 24) + 'h' + pad(t % 60); }
+  function hhmmPlus(start, min) {   // heure enregistrée « 13:30 », ou minutes après le départ
+    if (/^\d{1,2}:\d{2}/.test(String(min))) return String(min).slice(0, 5).replace(':', 'h');
+    const [h, m] = String(start || '0:0').split(':').map(Number); const t = h * 60 + m + (+min || 0); return pad(Math.floor(t / 60) % 24) + 'h' + pad(t % 60);
+  }
   function drawRace() {
     const r = S.race, el = $('#raceInfo'); if (!el) return;
     if (!r) { el.textContent = 'Les informations de votre épreuve seront disponibles prochainement.'; return; }
@@ -145,7 +148,7 @@
     const rav = S.cps.filter(c => c.type !== 'depart' && c.type !== 'arrivee');
     el.classList.remove('muted');
     el.innerHTML = `<p><b>${esc(r.name)}</b> · ${esc(r.distance ?? '')} km · ${esc(r.dplus ?? '')} m D+</p>
-      <p>Départ ${esc(String(r.start || '').replace(':', 'h'))}${r.dur ? ` · arrivée au plus tard <b>${hhmmPlus(r.start, r.dur)}</b>` : ''}</p>
+      <p>Départ ${esc(String(r.start || '').replace(':', 'h'))}${r.limit || r.dur ? ` · arrivée au plus tard <b>${hhmmPlus(r.start, r.limit || r.dur)}</b>` : ''}</p>
       ${rav.length ? `<ul style="padding-left:18px;margin:6px 0">${rav.map(c => `<li>${esc(c.name)} · km ${kmTxt(c.km || 0)}${c.cutoff ? ` · <b>barrière ${hhmmPlus(r.start, c.cutoff)}</b>` : ''}</li>`).join('')}</ul>` : ''}`;
   }
 
